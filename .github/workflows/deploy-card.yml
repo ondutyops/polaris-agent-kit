@@ -1,0 +1,38 @@
+# Every npm release posts its card to the Command Center #deploys as bot tacey-pak-deploys.
+# Its own workflow, started by `workflow_run` after `release` completes, so the card key (repo secret CC_DEPLOYS_KEY)
+# never sits in release.yml beside `id-token: write` (test/release-files.test.mjs refuses any secret there).
+# Read-only token, actions pinned to full commit SHAs, no pull_request_target (scripts/publish-gate.mjs).
+# A failed release posts a failed PROD card; a card that fails never fails anything else.
+name: deploy-card
+on:
+  workflow_run:
+    workflows: ["release"]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  card:
+    if: github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - name: Post the deploy card to #deploys
+        continue-on-error: true
+        env:
+          CC_DEPLOYS_KEY: ${{ secrets.CC_DEPLOYS_KEY }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          STATUS=failure; [ "$RUN_CONCLUSION" = "success" ] && STATUS=success; [ "$RUN_CONCLUSION" = "cancelled" ] && STATUS=cancelled
+          node scripts/ci/deploy-card.mjs --repo polaris-agent-kit --bot tacey-pak-deploys --env prod --sha "$RUN_SHA" --branch "$RUN_TAG" \
+            --status "$STATUS" --title "npm release $RUN_TAG" --url "$RUN_URL"
